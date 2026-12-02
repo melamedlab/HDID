@@ -1,0 +1,233 @@
+---
+title: "Figure 4 - Cytokines"
+format: html
+editor: visual
+---
+
+## Figure 4
+
+Data is the Eve Technologies 31 plex mouse panel
+
+```{r}
+## Function to store standard curves for out of bound replacements
+extract_std_curves <- function(path){
+  require(readxl)
+  raw_data <- read_excel(path)
+  #### Standard Data Processing
+  standard_curve_data <- as.data.frame(raw_data[1:9,])
+  rownames(standard_curve_data)[2:9] <- standard_curve_data[,1][2:9]
+  standard.out <- list()
+  for(i in seq(4, ncol(standard_curve_data), 3)){ ## Kat maybe adjust 4 
+    ## The number should be the first column that has FI in it
+    tmp.data <- standard_curve_data[,i:(i+2)]
+    tmp.name <- tmp.data[1,1]
+    
+    if(!is.na(tmp.name)){
+      colnames(tmp.data) <- tmp.data[2,]
+      tmp.data <- tmp.data[-1:-2,]
+      
+      standard.out <- c(standard.out, list(tmp.data))
+      names(standard.out)[length(standard.out)] <- tmp.name
+    }
+  }
+  return(standard.out)
+}
+curves <- extract_std_curves("../../data/cytokine_data_Figure4.xlsx")
+
+strain_colors = c("C57" = "#01afbb", "HS" = "#F27927",
+                  "HDID1" = "#F93E6F","HDID2" =  "#AE3DEA") 
+```
+
+## Statistically evaluate all cytokines
+
+```{r}
+library(tidyverse)
+library(readxl)
+library(ggpubr)
+library(ggbeeswarm)
+library(rstatix)
+## Ok, screw that, let's just keep it simple
+rawdata <- read_xlsx("../../data/cytokine_data_Figure4.xlsx", sheet = 2)
+metadata <- read_xlsx("eve_metadata.xlsx")
+out_dir <- "../output/"
+
+data <- rawdata[11:nrow(rawdata),]
+colnames(data) <- c("sample_name", "replicate", "dilution",
+                    paste0(
+                      rep(unlist(unique(as.vector(rawdata[1,])))[-1], each = 3),
+                           rep(c(" FI", " Obs Conc.", " Exp Conc"), 32)))
+
+data_simp <- data %>%
+  select(-ends_with(c(" Exp Conc", " FI"))) %>%
+  as.data.frame()
+
+extract_std_curves <- function(path, sheet = 1){
+  require(readxl)
+  raw_data <- read_excel(path, sheet = sheet)
+  #### Standard Data Processing
+  standard_curve_data <- as.data.frame(raw_data[1:9,])
+  rownames(standard_curve_data)[2:9] <- standard_curve_data[,1][2:9]
+  standard.out <- list()
+  for(i in seq(4, ncol(standard_curve_data), 3)){
+    tmp.data <- standard_curve_data[,i:(i+2)]
+    tmp.name <- tmp.data[1,1]
+    
+    if(!is.na(tmp.name)){
+      colnames(tmp.data) <- tmp.data[2,]
+      tmp.data <- tmp.data[-1:-2,]
+      
+      standard.out <- c(standard.out, list(tmp.data))
+      names(standard.out)[length(standard.out)] <- tmp.name
+    }
+  }
+  return(standard.out)
+}
+curves <- extract_std_curves("../../data/cytokine_data_Figure4.xlsx", sheet = 2)
+
+for(j in colnames(data_simp)[4:ncol(data_simp)]){
+  out_of_bounds <- as.character(min(as.numeric(curves[[gsub(" Obs Conc.", "", j)]][,2]), na.rm =TRUE))
+  data_simp[,j] <- ifelse(grepl("OOR", data_simp[,j]), out_of_bounds, data_simp[,j])
+}
+
+cyto_df <- data_simp %>%
+  pivot_longer(cols=c(-sample_name, -replicate, -dilution)) %>%
+  mutate(name = gsub(" Obs Conc.", "", name)) %>%
+  left_join(metadata) %>%
+  mutate(value = as.numeric(value)) %>%
+  as.data.frame() %>%
+  filter(Stimulation == "Sham") %>% 
+  mutate(Strain = factor(Strain, c("C57", "HS", "HDID1", "HDID2")))
+
+kruskal.test <- cyto_df %>%
+  group_by(name) %>%
+  kruskal_test(value ~ Strain) %>%
+  adjust_pvalue(p.col = "p", method = "fdr", output.col = "p.adj") %>%
+  add_significance(p.col = "p.adj")
+write.csv(kruskal.test, paste0(out_dir, "Unstim-kruskal_test_statistics.csv"))
+
+stat.test <- cyto_df %>%
+  group_by(name) %>%
+  wilcox_test(value ~ Strain) %>%
+  add_xy_position(step.increase = 0) %>%
+  group_by(name) %>%
+  adjust_pvalue(p.col = "p", method = "fdr", output.col = "p.adj") %>%
+  add_significance(p.col = "p.adj")
+write.csv(stat.test %>% select(-groups), paste0(out_dir, "Unstim-wilcox_test_statistics.csv"))
+```
+
+## Figure 4A-F
+
+```{r}
+library(ggbeeswarm)
+library(rstatix)
+library(ggpubr)
+library(ggh4x)
+
+long_data <- cyto_df %>%
+  mutate(Stimulation == "Uns") %>%
+  mutate(Strain = factor(Strain, c("C57", "HS", "HDID1", "HDID2")))
+
+bar_mod_df <- data.frame(group1 = c("C57", "HDID1", "C57",
+                                                  "C57", "HS", "HS"),
+                                       group2 = c("HS", "HDID2", "HDID1",
+                                                  "HDID2", "HDID1", "HDID2"),
+                                       multiplier = seq(from = 1, by = 0.05, length.out = 6))
+
+stat.test <- stat.test %>%
+  filter(p.adj <= 0.05)
+
+figure_cytokines <- c("Eotaxin", "KC", "IL-17", "MIG", "IL-1α", "IL-12p40")
+for(i in 1:length(figure_cytokines)){
+  gg1 <- long_data %>%
+    filter(name == figure_cytokines[i]) %>%
+    mutate(Strain = factor(Strain, c("C57", "HS", "HDID1", "HDID2"))) %>%
+    ggplot(aes(x=Strain, y=value, color = Strain)) +
+    geom_boxplot(outlier.shape = NA) +
+    geom_quasirandom(aes(shape = Sex)) +
+    theme_classic() +
+    scale_x_discrete() +
+    theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1)) +
+    scale_color_manual(values = strain_colors) +
+    theme(legend.position = "none",
+          axis.text = element_text(color = "black")) +
+    stat_pvalue_manual(stat.test %>%
+                         filter(name == figure_cytokines[i]) %>%
+                         left_join(bar_mod_df) %>%
+                         mutate(y.position = y.position * multiplier),
+                       hide.ns = TRUE, tip.length = 0.01) +
+    theme(axis.title.x = element_blank()) +
+    ylab(paste0(figure_cytokines[i], " (ng/pL)"))
+  gg1
+  ggsave(paste0(out_dir, paste0("Figure4", LETTERS[i], ".pdf")), width = 2.25, height = 3)
+  
+}
+```
+
+## Figure 4G
+
+```{r}
+library(ComplexHeatmap)
+library(scales)
+library(circlize)
+### Cytokines Summary Plot #####
+rawdata <- read_xlsx("../../data/cytokine_data_Figure4.xlsx", sheet = 2)
+metadata <- read_xlsx("eve_metadata.xlsx")
+
+data <- rawdata[11:nrow(rawdata),]
+colnames(data) <- c("sample_name", "replicate", "dilution",
+                    paste0(
+                      rep(unlist(unique(as.vector(rawdata[1,])))[-1], each = 3),
+                      rep(c(" FI", " Obs Conc.", " Exp Conc"), 32)))
+
+data_simp <- data %>%
+  select(-ends_with(c(" Exp Conc", " FI"))) %>%
+  as.data.frame()
+
+for(j in colnames(data_simp)[4:ncol(data_simp)]){
+  out_of_bounds <- as.character(min(as.numeric(curves[[gsub(" Obs Conc.", "", j)]][,2]), na.rm =TRUE))
+  data_simp[,j] <- ifelse(grepl("OOR", data_simp[,j]), out_of_bounds, data_simp[,j])
+}
+
+cyto_df <- data_simp %>%
+  pivot_longer(cols=c(-sample_name, -replicate, -dilution)) %>%
+  mutate(name = gsub(" Obs Conc.", "", name)) %>%
+  left_join(metadata) %>%
+  mutate(value = as.numeric(value)) %>%
+  as.data.frame()
+
+heat_df2 <- cyto_df %>%
+  filter(Stimulation == "Sham") %>%
+  group_by(Strain, name) %>%
+  dplyr::summarize(mean = mean(value, na.rm =T)) %>%
+  pivot_wider(names_from = name, values_from = mean) %>%
+  column_to_rownames("Strain")
+
+heat_df3 <- as.data.frame(t(heat_df2))
+heat_df4 <- as.data.frame(apply(heat_df3, 1, function(x){scale(x)}))
+rownames(heat_df4) <- colnames(heat_df3)
+heat_df4 <- heat_df4[c(1,4,2,3),]
+rownames(heat_df4) <- c("C57BL/6J", "HS/Npt", "iHDID1", "iHDID2")
+heat_df4 <- heat_df4[,colnames(heat_df4) %in% c("IL-12p40", "G-CSF", "GM-CSF",
+                                                "IL-1β", "IL-13", "MIP-1α",
+                                                "IL-7", "IL-15", "LIF", "TNFα",
+                                                "Eotaxin", "IP-10",
+                                                "IL-10", "IFNγ", "MIP-2", "MCP-1",
+                                                "MIP-1β", "IL-4")]
+hb <- Heatmap(t(heat_df4), cluster_columns = F,
+              col = colorRamp2(c(-2, 0, 2), c(("blue"), "white", ("red"))),
+              border = T, show_row_dend = F,
+              name = "Scaled Average Values")
+pdf("../output/Figure4G.pdf", width = 4.5, height = 5.5)
+hb
+dev.off()
+```
+
+```{r}
+hb
+```
+
+## Session Info
+
+```{r}
+sessionInfo()
+```

@@ -1,0 +1,445 @@
+---
+title: "Figure 6 - Gut Microbiome Sequencing"
+format: html
+editor: visual
+---
+
+## Figure 6
+
+### Data Load
+
+metadata \<- read_tsv("../../data/metadata.tsv")
+
+```{r}
+library(tidyverse)
+library(ggpubr)
+library(RColorBrewer)
+
+# Load color palette
+qual_col_pals <- brewer.pal.info[brewer.pal.info$category == 'qual', ]
+col_vector <- unlist(mapply(brewer.pal, qual_col_pals$maxcolors, rownames(qual_col_pals)))
+
+# Load data
+data <- read_csv("../../data/level-7 Taxon_abundances_HDID.csv")
+```
+
+### Figure 6A - PCoA
+
+```{r}
+library(vegan)
+distance_matrix <- read_tsv("../../data/distance-matrix_jaccard.tsv")
+
+rownames(distance_matrix) <- distance_matrix$`#SampleID`
+distance_matrix <- distance_matrix[, -1]
+distance_matrix <- as.matrix(distance_matrix)
+
+metadata <- read_tsv("../../data/metadata.txt")
+colnames(metadata)[1] <- "#SampleID"
+
+metadata <- metadata %>%
+  mutate(
+    strain = factor(strain, levels = c("C57", "HDID1", "HDID2")),
+    sex = factor(sex, levels = c("Female", "Male"))
+  )
+
+pcoa_result <- cmdscale(as.dist(distance_matrix), k = 2, eig = TRUE)
+
+points <- as.data.frame(pcoa_result$points)
+colnames(points) <- c("PCoA1", "PCoA2")
+points$`#SampleID` <- rownames(points)
+
+pcoa_data <- left_join(points, metadata, by = "#SampleID")
+
+x_limits <- range(pcoa_data$PCoA1, na.rm = TRUE) + c(-0.05, 0.05)
+y_limits <- range(pcoa_data$PCoA2, na.rm = TRUE) + c(-0.05, 0.05)
+
+p_pcoa <- ggplot(pcoa_data, aes(x = PCoA1, y = PCoA2, color = strain, shape = sex)) +
+  geom_point(size = 4) +
+  labs(
+    x = paste0("PCoA 1 (", round(pcoa_result$eig[1] / sum(pcoa_result$eig) * 100, 1), "%)"),
+    y = paste0("PCoA 2 (", round(pcoa_result$eig[2] / sum(pcoa_result$eig) * 100, 1), "%)"),
+    title = "Jaccard Distance Matrix"
+  ) +
+  coord_cartesian(xlim = x_limits, ylim = y_limits) +
+  theme_minimal() +
+  theme(text = element_text(size = 14)) +
+  scale_color_manual(values = c("C57" = "#01afbb", "HS" = "#F27927",
+                                                "HDID1" = "#F93E6F","HDID2" =  "#AE3DEA"))
+p_pcoa
+ggsave(
+  file.path("../output/Figure6A.pdf"),
+  p_pcoa,
+  width = 8,
+  height = 6
+)
+
+pcoa_pvals <- as.data.frame(
+  adonis2(as.dist(distance_matrix) ~ strain + sex, data = metadata)
+) %>%
+  rownames_to_column("term") %>%
+  mutate(plot = "PCoA_Jaccard_PERMANOVA") %>%
+  select(plot, term, everything())
+```
+
+### Figure 6B - Faith
+
+```{r}
+metadata <- read_tsv("../../data/metadata.tsv")
+# Ensure faith_pd is numeric and remove missing values
+metadata <- metadata %>%
+  mutate(faith_pd = as.numeric(faith_pd)) %>%
+  filter(!is.na(faith_pd), !is.na(strain))
+
+# Define strain comparisons
+comparison_list <- list(c("C57", "HDID1"), c("C57", "HDID2"), c("HDID1", "HDID2"))
+
+# Generate boxplot for Faith PD
+p_faith_pd <- ggplot(metadata, aes(x = strain, y = faith_pd, fill = strain)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7, width = 0.7) +
+  geom_jitter(width = 0.2, size = 1.5, alpha = 0.6) +
+  stat_compare_means(comparisons = comparison_list, method = "wilcox.test", label = "p.signif") +
+  theme_bw() +
+  scale_fill_brewer(palette = "Set1") +
+  xlab("Strain") +
+  ylab("Faith Phylogenetic Diversity (Faith PD)") +
+  ggtitle("Comparison of Faith Phylogenetic Diversity Across Strains") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+p_faith_pd
+ggsave("../output/Figure6B.pdf", width = 3, height = 3.5)
+
+```
+
+### Figure 6C - Order Frequency
+
+```{r}
+## A litle out of pocket, but we update and change to a different metadata file here
+metadata <- read_tsv("../../data/metadata.txt")
+
+# Extract order and calculate frequency
+long_data <- data %>%
+  pivot_longer(cols = c(-index, -sex, -strain)) %>%
+  mutate(order = str_extract(name, "o__[^;|\\|]*")) %>%  # Extract "o__OrderName"
+  mutate(order = gsub("o__", "", order)) %>%
+  mutate(order = ifelse(is.na(order) | order == "", "Other", order)) %>%
+  group_by(index, strain, sex, order) %>%
+  summarize(value = sum(value), .groups = "drop") %>%
+  group_by(index, strain, sex) %>%
+  mutate(freq = value / sum(value) * 100)
+
+# Find top 6 most abundant orders across all samples
+top_6_orders <- long_data %>%
+  group_by(order) %>%
+  summarize(avg_freq = mean(freq), .groups = "drop") %>%
+  arrange(desc(avg_freq)) %>%
+  slice_head(n = 6) %>%
+  pull(order)
+
+# Recode non-top orders as "Other"
+long_data <- long_data %>%
+  mutate(order = ifelse(order %in% top_6_orders, order, "Other"))
+
+# Summarize for plotting
+plot_data <- long_data %>%
+  group_by(strain, order) %>%
+  summarize(average = mean(freq), .groups = "drop")
+
+# Create color palette
+taxa_names <- unique(plot_data$order)
+color_count <- length(taxa_names)
+palette <- if (color_count <= length(col_vector)) {
+  col_vector[1:color_count]
+} else {
+  hue_pal()(color_count)
+}
+
+# Plot
+p <- ggplot(plot_data, aes(x = strain, y = average, fill = order)) +
+  geom_bar(stat = "identity") +
+  theme_classic() +
+  scale_fill_manual(values = palette, name = "Order") +
+  ylab("Average Frequency (%)") +
+  xlab("Strain") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.key.size = unit(0.4, "cm"),
+        legend.text = element_text(size = 7))
+
+p
+ggsave("../output/Figure6C.pdf", width = 6, height = 4.5)
+```
+
+### Figure 6D - Actinomycetales
+
+```{r}
+
+# Reshape data and extract ORDER
+long_data <- data %>%
+  pivot_longer(cols = c(-index, -sex, -strain)) %>%
+  mutate(order = str_extract(name, "o__[^;|\\|]*")) %>%
+  mutate(order = gsub("o__", "", order),
+         order = ifelse(is.na(order) | order == "", "Other", order)) %>%
+  group_by(index, strain, order) %>%
+  summarize(value = sum(value), .groups = "drop") %>%
+  group_by(index, strain) %>%
+  mutate(freq = value / sum(value) * 100)
+
+# Filter only Actinomycetales
+actino_data <- long_data %>%
+  filter(order == "Actinomycetales")
+
+# Define comparisons
+comparison_list <- list(c("C57", "HDID1"), c("C57", "HDID2"), c("HDID1", "HDID2"))
+
+# Plot Actinomycetales only
+p_actino <- ggplot(actino_data, aes(x = strain, y = freq, fill = strain)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7, width = 0.6) +
+  geom_jitter(width = 0.15, size = 1.8, shape = 21, color = "black", alpha = 0.5) +
+  stat_compare_means(
+    comparisons = comparison_list,
+    method = "wilcox.test",
+    label = "p.signif",
+    hide.ns = TRUE
+  ) +
+  theme_bw() +
+  scale_fill_manual(values = col_vector[1:length(unique(actino_data$strain))]) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  ylab("Relative Abundance (%)") +
+  xlab("Strain") +
+  ggtitle("Actinomycetales Relative Abundance Across Strains")
+
+p_actino
+ggsave("../output/Figure6D.pdf", width = 6, height = 5)
+```
+
+### Figure 6E - Haloplasmatales_A
+
+```{r}
+
+# Reshape data and extract ORDER
+long_data <- data %>%
+  pivot_longer(cols = c(-index, -sex, -strain)) %>%
+  mutate(order = str_extract(name, "o__[^;|\\|]*")) %>%
+  mutate(order = gsub("o__", "", order),
+         order = ifelse(is.na(order) | order == "", "Other", order)) %>%
+  group_by(index, strain, order) %>%
+  summarize(value = sum(value), .groups = "drop") %>%
+  group_by(index, strain) %>%
+  mutate(freq = value / sum(value) * 100)
+
+# Filter only Haloplasmatales_A
+halo_data <- long_data %>%
+  filter(order == "Haloplasmatales_A")
+
+# Define comparisons
+comparison_list <- list(c("C57", "HDID1"), c("C57", "HDID2"), c("HDID1", "HDID2"))
+
+# Plot Haloplasmatales_A only
+p_halo <- ggplot(halo_data, aes(x = strain, y = freq, fill = strain)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7, width = 0.6) +
+  geom_jitter(width = 0.15, size = 1.8, shape = 21, color = "black", alpha = 0.5) +
+  stat_compare_means(
+    comparisons = comparison_list,
+    method = "wilcox.test",
+    label = "p.signif",
+    hide.ns = TRUE
+  ) +
+  theme_bw() +
+  scale_fill_manual(values = col_vector[1:length(unique(halo_data$strain))]) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  ylab("Relative Abundance (%)") +
+  xlab("Strain") +
+  ggtitle("Haloplasmatales_A Relative Abundance Across Strains")
+
+p_halo
+ggsave("../output/Figure6E.pdf", width = 6, height = 5)
+
+
+```
+
+### Figure 6F - Lactobacillales
+
+```{r}
+
+# Reshape data and extract ORDER
+long_data <- data %>%
+  pivot_longer(cols = c(-index, -sex, -strain)) %>%
+  mutate(order = str_extract(name, "o__[^;|\\|]*")) %>%
+  mutate(order = gsub("o__", "", order),
+         order = ifelse(is.na(order) | order == "", "Other", order)) %>%
+  group_by(index, strain, order) %>%
+  summarize(value = sum(value), .groups = "drop") %>%
+  group_by(index, strain) %>%
+  mutate(freq = value / sum(value) * 100)
+
+# Filter only Lactobacillales
+lacto_data <- long_data %>%
+  filter(order == "Lactobacillales")
+
+# Define comparisons
+comparison_list <- list(c("C57", "HDID1"), c("C57", "HDID2"), c("HDID1", "HDID2"))
+
+# Plot Lactobacillales only
+p_lacto <- ggplot(lacto_data, aes(x = strain, y = freq, fill = strain)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7, width = 0.6) +
+  geom_jitter(width = 0.15, size = 1.8, shape = 21, color = "black", alpha = 0.5) +
+  stat_compare_means(
+    comparisons = comparison_list,
+    method = "wilcox.test",
+    label = "p.signif",
+    hide.ns = TRUE
+  ) +
+  theme_bw() +
+  scale_fill_manual(values = col_vector[1:length(unique(lacto_data$strain))]) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  ylab("Relative Abundance (%)") +
+  xlab("Strain") +
+  ggtitle("Lactobacillales Relative Abundance Across Strains")
+
+p_lacto
+ggsave("../output/Figure6F.pdf", width = 6, height = 5)
+
+```
+
+### Figure 6G - Lachnospirales
+
+```{r}
+# Extract order and calculate frequency
+long_data <- data %>%
+  pivot_longer(cols = c(-index, -sex, -strain)) %>%
+  mutate(order = str_extract(name, "o__[^;|\\|]*")) %>%  # Extract "o__OrderName"
+  mutate(order = gsub("o__", "", order)) %>%
+  mutate(order = ifelse(is.na(order) | order == "", "Other", order)) %>%
+  group_by(index, strain, sex, order) %>%
+  summarize(value = sum(value), .groups = "drop") %>%
+  group_by(index, strain, sex) %>%
+  mutate(freq = value / sum(value) * 100)
+
+# ---- Focus only on Lachnospirales ----
+lachno_data <- long_data %>% filter(order == "Lachnospirales")
+
+# Define comparisons
+comparison_list <- list(c("C57", "HDID1"), c("C57", "HDID2"), c("HDID1", "HDID2"))
+
+# Plot: boxplot with statistical test
+p_lachno <- ggplot(lachno_data, aes(x = strain, y = freq, fill = strain)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7, width = 0.6) +
+  geom_jitter(width = 0.15, size = 1.8, shape = 21, color = "black", alpha = 0.5) +
+  stat_compare_means(
+    comparisons = comparison_list,
+    method = "wilcox.test",
+    label = "p.signif",
+    hide.ns = TRUE
+  ) +
+  theme_bw() +
+  scale_fill_manual(values = col_vector[1:length(unique(lachno_data$strain))]) +
+  ylab("Relative Abundance (%)") +
+  xlab("Strain") +
+  ggtitle("Lachnospirales Abundance Between Strains") +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        strip.text = element_text(size = 10))
+
+p_lachno
+ggsave("../output/Figure6G.pdf", width = 6, height = 5)
+```
+
+### Figure 6H - Ligilactobacillus
+
+```{r}
+
+# Reshape and extract order and genus
+long_data <- data %>%
+  pivot_longer(cols = c(-index, -sex, -strain)) %>%
+  mutate(order = str_extract(name, "o__[^;|\\|]*"),
+         genus = str_extract(name, "g__[^;|\\|]*")) %>%
+  mutate(order = gsub("o__", "", order),
+         genus = gsub("g__", "", genus)) %>%
+  mutate(order = ifelse(is.na(order) | order == "", "Other", order),
+         genus = ifelse(is.na(genus) | genus == "", "Unclassified", genus)) %>%
+  filter(order == "Lactobacillales") %>%
+  group_by(index, strain, genus) %>%
+  summarize(value = sum(value), .groups = "drop") %>%
+  group_by(index, strain) %>%
+  mutate(freq = value / sum(value) * 100)
+
+# Define comparisons
+comparison_list <- list(c("C57", "HDID1"), c("C57", "HDID2"), c("HDID1", "HDID2"))
+
+# Filter only Ligilactobacillus genus — no filtering by significance
+plot_data_sig <- long_data %>%
+  filter(genus == "Ligilactobacillus")
+
+# Plot: boxplots
+p <- ggplot(plot_data_sig, aes(x = strain, y = freq, fill = strain)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7, width = 0.6) +
+  geom_jitter(width = 0.15, size = 1.8, shape = 21, color = "black", alpha = 0.5) +
+  stat_compare_means(
+    comparisons = comparison_list,
+    method = "wilcox.test",
+    label = "p.signif",
+    hide.ns = TRUE
+  ) +
+  theme_bw() +
+  scale_fill_manual(values = col_vector[1:length(unique(plot_data_sig$strain))]) +
+  theme(strip.text = element_text(size = 8),
+        axis.text.x = element_text(angle = 45, hjust = 1)) +
+  ylab("Relative Abundance (%)") +
+  xlab("Strain") +
+  ggtitle("Ligilactobacillus Genus Abundance Between Strains")
+
+p
+ggsave("../output/Figure6H.pdf", width = 6, height = 5)
+
+```
+
+### Figure 6I - Butyribacter
+
+```{r}
+# Reshape and extract order and genus
+long_data <- data %>%
+  pivot_longer(cols = c(-index, -sex, -strain)) %>%
+  mutate(order = str_extract(name, "o__[^;|\\|]*"),
+         genus = str_extract(name, "g__[^;|\\|]*")) %>%
+  mutate(order = gsub("o__", "", order),
+         genus = gsub("g__", "", genus)) %>%
+  mutate(order = ifelse(is.na(order) | order == "", "Other", order),
+         genus = ifelse(is.na(genus) | genus == "", "Unclassified", genus)) %>%
+  filter(order == "Lachnospirales") %>%
+  group_by(index, strain, genus) %>%
+  summarize(value = sum(value), .groups = "drop") %>%
+  group_by(index, strain) %>%
+  mutate(freq = value / sum(value) * 100)
+
+# Define comparisons
+comparison_list <- list(c("C57", "HDID1"), c("C57", "HDID2"), c("HDID1", "HDID2"))
+
+# Filter only Butyribacter genus — no filtering by significance
+plot_data_sig <- long_data %>%
+  filter(genus == "Butyribacter")
+
+# Plot: boxplots
+p <- ggplot(plot_data_sig, aes(x = strain, y = freq, fill = strain)) +
+  geom_boxplot(outlier.shape = NA, alpha = 0.7, width = 0.6) +
+  geom_jitter(width = 0.15, size = 1.8, shape = 21, color = "black", alpha = 0.5) +
+  stat_compare_means(
+    comparisons = comparison_list,
+    method = "wilcox.test",
+    label = "p.signif",
+    hide.ns = TRUE
+  ) +
+  theme_bw() +
+  scale_fill_manual(values = col_vector[1:length(unique(plot_data_sig$strain))]) +
+  theme(strip.text = element_text(size = 8),
+        axis.text.x = element_text(angle = 45, hjust = 1)) +
+  ylab("Relative Abundance (%)") +
+  xlab("Strain") +
+  ggtitle("Butyribacter Genus Abundance Between Strains")
+
+p
+ggsave("../output/Figure6I.pdf", width = 6, height = 5)
+```
+
+## Session Info
+
+```{r}
+sessionInfo()
+```

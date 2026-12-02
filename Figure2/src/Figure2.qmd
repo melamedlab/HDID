@@ -1,0 +1,490 @@
+---
+title: "Figure 2 - Whole Genome Sequencing"
+format: html
+editor: visual
+---
+
+## HDID GWAS
+
+Three HDID1 and three HDID2 Males were Whole Genome Sequenced to identify i) how inbred the lines are, ii) what genetic diversity did they inherit from the various founding strains, and iii) what de novo mutations occurred in the iHDIDs. Because these files are massive and slow at times, the indel and SNP analyses were split at times, but are combined for figures. Hence, there are two main sections under Indel Analyses and SNP analyses that are often paired.
+
+```{r, bootup}
+library(biomaRt)
+library(tidyverse)
+library(data.table)
+library(dtplyr)
+library(clusterProfiler)
+library(org.Mm.eg.db)
+library(readxl)
+```
+
+## Bootup
+
+```{r}
+#| eval: false
+## We don't evaluate this chunk everytime because it takes a long time
+## The outputs are saved to speed up this script
+
+gwas <- new.env()
+setwd("/stor/work/Melamed_COVID/HDID/HDID_GWAS/multianno_txt/")
+file_names <- list.files()
+file_names <- file_names[!grepl("HDID", file_names)]
+for(i in file_names){
+  name <- gsub("HDID._", "", gsub("\\..*", "", i))
+  if(grepl("HDID", i)){name <- paste0(gsub("_.*", "", gsub("^[1-6]_", "", i)),"_", name)}
+  gwas[[name]] <- fread(i, nThread = 20)
+}
+
+## Merge the reference strains in the same manner
+reference_indels <- gwas$A_J_indel %>% select(-contains("Other")) %>%
+  dplyr::rename("A_J" = "Alt" ) %>%
+  relocate(Func.refGene, Gene.refGene, GeneDetail.refGene, ExonicFunc.refGene, AAChange.refGene, .after = End) %>%
+  full_join(gwas$AKR_J_indel %>% select(-contains("Other")) %>%
+  dplyr::rename("AKR" = "Alt" )) %>%
+  full_join(gwas$BALB_cJ_indel %>% select(-contains("Other")) %>%
+  dplyr::rename("BALB_cJ" = "Alt" )) %>%
+  full_join(gwas$C3H_HeJ_indel %>% select(-contains("Other")) %>%
+  dplyr::rename("C3H_HeJ" = "Alt" )) %>%
+  full_join(gwas$CBA_J_indel %>% select(-contains("Other")) %>%
+  dplyr::rename("CBA_J" = "Alt" )) %>%
+  full_join(gwas$DBA_2J_indel %>% select(-contains("Other")) %>%
+  dplyr::rename("DBA_2J" = "Alt" )) %>%
+  full_join(gwas$LP_J_indel %>% select(-contains("Other")) %>%
+  dplyr::rename("LP_J" = "Alt" )) %>%
+  dplyr::rename("C57Bl6J" = "Ref")
+fwrite(reference_indels, "/stor/work/Melamed_COVID/HDID/HDID_GWAS/Cole/reference_indels.tsv.gz", compress = "gzip")
+
+## Merge the reference strains in the same manner for snp
+reference_snp <- gwas$A_J_snp %>% select(-contains("Other")) %>%
+  dplyr::rename("A_J" = "Alt" ) %>%
+  relocate(Func.refGene, Gene.refGene, GeneDetail.refGene, ExonicFunc.refGene, AAChange.refGene, .after = End) %>%
+  full_join(gwas$AKR_J_snp %>% select(-contains("Other")) %>%
+  dplyr::rename("AKR" = "Alt" )) %>%
+  full_join(gwas$BALB_cJ_snp %>% select(-contains("Other")) %>%
+  dplyr::rename("BALB_cJ" = "Alt" )) %>%
+  full_join(gwas$C3H_HeJ_snp %>% select(-contains("Other")) %>%
+  dplyr::rename("C3H_HeJ" = "Alt" )) %>%
+  full_join(gwas$CBA_J_snp %>% select(-contains("Other")) %>%
+  dplyr::rename("CBA_J" = "Alt" )) %>%
+  full_join(gwas$DBA_2J_snp %>% select(-contains("Other")) %>%
+  dplyr::rename("DBA_2J" = "Alt" )) %>%
+  full_join(gwas$LP_J_snp %>% select(-contains("Other")) %>%
+  dplyr::rename("LP_J" = "Alt" )) %>%
+  dplyr::rename("C57Bl6J" = "Ref")
+fwrite(reference_snp, "/stor/work/Melamed_COVID/HDID/HDID_GWAS/Cole/reference_snp.tsv.gz", compress = "gzip")
+
+rm(gwas)
+```
+
+```{r}
+#| eval: false
+## We don't evaluate this chunk everytime because it takes a long time
+## The outputs are saved to speed up this script
+
+gwas <- new.env()
+
+most_frequent <- function(x,y,z){
+  if(sum(duplicated(c(x,y,z))) == 0){
+    return("None")
+  } else {
+    return(names(sort(table(c(x,y,z), useNA = "ifany"),decreasing=TRUE)[1]))
+  }
+}
+
+### HDID1
+gwas[["HDID1_indel"]] <- fread("/stor/scratch/Melamed_COVID/HDID_WGS/working_dir/multianno/HDID1_indel.mm39_multianno.txt", nThread = 20) %>% 
+  mutate(WT = gsub(";.*", "", gsub(".*WT=", "", Otherinfo11)),
+         HET =gsub(";.*", "", gsub(".*HET=", "", Otherinfo11)),
+         HOM = gsub(";.*", "", gsub(".*HOM=", "", Otherinfo11)),
+         NC = gsub(".*;NC=", "", Otherinfo11)) %>%
+  mutate(consensus = (WT == 0 & HET ==0)) %>%
+  mutate(Ref = sub('.', '', Ref)) %>%
+  mutate(Ref = ifelse(Ref == "", "-", Ref)) %>%
+  mutate(Alt = sub('.', '', Alt)) %>%
+  mutate(Alt = ifelse(Alt == "", "-", Alt))
+gwas[["HDID1_snp"]] <- fread("/stor/scratch/Melamed_COVID/HDID_WGS/working_dir/multianno/HDID1_snp.mm39_multianno.txt", nThread = 20) %>% 
+  mutate(WT = gsub(";.*", "", gsub(".*WT=", "", Otherinfo11)),
+         HET =gsub(";.*", "", gsub(".*HET=", "", Otherinfo11)),
+         HOM = gsub(";.*", "", gsub(".*HOM=", "", Otherinfo11)),
+         NC = gsub(".*;NC=", "", Otherinfo11)) %>%
+  mutate(consensus = (WT == 0 & HET ==0))
+
+### HDID2
+gwas[["HDID2_indel"]] <- fread("/stor/scratch/Melamed_COVID/HDID_WGS/working_dir/multianno/HDID2_indel.mm39_multianno.txt", nThread = 20) %>% 
+  mutate(WT = gsub(";.*", "", gsub(".*WT=", "", Otherinfo11)),
+         HET =gsub(";.*", "", gsub(".*HET=", "", Otherinfo11)),
+         HOM = gsub(";.*", "", gsub(".*HOM=", "", Otherinfo11)),
+         NC = gsub(".*;NC=", "", Otherinfo11)) %>%
+  mutate(consensus = (WT == 0 & HET ==0))%>%
+  mutate(Ref = sub('.', '', Ref)) %>%
+  mutate(Ref = ifelse(Ref == "", "-", Ref)) %>%
+  mutate(Alt = sub('.', '', Alt)) %>%
+  mutate(Alt = ifelse(Alt == "", "-", Alt))
+gwas[["HDID2_snp"]] <- fread("/stor/scratch/Melamed_COVID/HDID_WGS/working_dir/multianno/HDID2_snp.mm39_multianno.txt", nThread = 20) %>% 
+  mutate(WT = gsub(";.*", "", gsub(".*WT=", "", Otherinfo11)),
+         HET =gsub(";.*", "", gsub(".*HET=", "", Otherinfo11)),
+         HOM = gsub(";.*", "", gsub(".*HOM=", "", Otherinfo11)),
+         NC = gsub(".*;NC=", "", Otherinfo11)) %>%
+  mutate(consensus = (WT == 0 & HET ==0))
+ 
+
+```
+
+## Saving quick to boot files for analyses
+
+```{r}
+#| eval: false
+## We don't evaluate this chunk everytime because it takes a long time
+## The outputs are saved to speed up this script
+
+reference_indels <- fread("/stor/work/Melamed_COVID/HDID/HDID_GWAS/Cole/reference_indels.tsv.gz", nThread = 10)
+reference_snp <- fread("/stor/work/Melamed_COVID/HDID/HDID_GWAS/Cole/reference_snp.tsv.gz", nThread = 10)
+
+
+hdid1_mouse_matrix <- gwas$HDID1_indel %>%
+  filter(consensus) %>%
+  select(Chr, Start, End, Ref, Alt, Func.refGene, Gene.refGene,ExonicFunc.refGene,Otherinfo11,
+         HET, HOM, NC, WT) %>%
+  full_join(reference_indels) %>%
+  rowwise() %>%
+  mutate(across(A_J:LP_J, ~ ifelse(identical(.x, Alt), 1, 0))) %>%
+  mutate(C57Bl6J = ifelse(is.na(Alt), 1, 0)) %>%
+    dplyr::relocate(C57Bl6J, .after = LP_J)
+write.csv(hdid1_mouse_matrix, "/stor/scratch/Melamed_COVID/Cole/hdid1_indel_mouse_matrix.csv")
+
+hdid2_mouse_matrix <- gwas$HDID2_indel %>%
+  filter(consensus) %>%
+  select(Chr, Start, End, Ref, Alt, Func.refGene, Gene.refGene,ExonicFunc.refGene,Otherinfo11,
+         HET, HOM, NC, WT) %>%
+  full_join(reference_indels) %>%
+  rowwise() %>%
+  mutate(across(A_J:LP_J, ~ ifelse(identical(.x, Alt), 1, 0))) %>%
+  mutate(C57Bl6J = ifelse(is.na(Alt), 1, 0)) %>%
+    dplyr::relocate(C57Bl6J, .after = LP_J)
+write.csv(hdid2_mouse_matrix, "/stor/scratch/Melamed_COVID/Cole/hdid2_indel_mouse_matrix.csv")
+
+hdid1_mouse_matrix <- gwas$HDID1_snp %>%
+  filter(consensus) %>%
+  select(Chr, Start, End, Ref, Alt, Func.refGene, Gene.refGene,ExonicFunc.refGene,Otherinfo11,
+         HET, HOM, NC, WT) %>%
+  full_join(reference_snp) %>%
+  rowwise() %>%
+  mutate(across(A_J:LP_J, ~ ifelse(identical(.x, Alt), 1, 0))) %>%
+  mutate(C57Bl6J = ifelse(is.na(Alt), 1, 0)) %>%
+    dplyr::relocate(C57Bl6J, .after = LP_J)
+write.csv(hdid1_mouse_matrix, "/stor/scratch/Melamed_COVID/Cole/hdid1_snp_mouse_matrix.csv")
+
+hdid2_mouse_matrix <- gwas$HDID2_snp %>%
+  filter(consensus) %>%
+  select(Chr, Start, End, Ref, Alt, Func.refGene, Gene.refGene,ExonicFunc.refGene,Otherinfo11,
+         HET, HOM, NC, WT) %>%
+  full_join(reference_snp) %>%
+  rowwise() %>%
+  mutate(across(A_J:LP_J, ~ ifelse(identical(.x, Alt), 1, 0))) %>%
+  mutate(C57Bl6J = ifelse(is.na(Alt), 1, 0)) %>%
+    dplyr::relocate(C57Bl6J, .after = LP_J)
+write.csv(hdid2_mouse_matrix, "/stor/scratch/Melamed_COVID/Cole/hdid2_snp_mouse_matrix.csv")
+```
+
+## Indel Analyses
+
+### Indels Figure 2A - % Mouse Strains
+
+```{r}
+#| eval: false
+## We don't evaluate this chunk everytime because it takes a long time
+## The outputs are saved to speed up this script
+reference_indels <- fread("reference_indels.tsv.gz", nThread = 10) %>%
+  mutate(across(A_J:LP_J, ~ ifelse(.x == "", C57Bl6J, .x)))
+reference_snp <- fread("reference_snp.tsv.gz", nThread = 10) %>%
+  mutate(across(A_J:LP_J, ~ ifelse(.x == "", C57Bl6J, .x)))
+
+
+hdid1_mouse_matrix <- gwas$HDID1_indel %>%
+  filter(consensus) %>%
+  select(Chr, Start, End, Ref, Alt, Func.refGene, Gene.refGene,ExonicFunc.refGene,Otherinfo11,
+         HET, HOM, NC, WT) %>%
+  full_join(reference_indels) %>%
+  rowwise() %>%
+  mutate(Alt = ifelse(is.na(Alt), C57Bl6J, Alt)) %>%
+    dplyr::relocate(C57Bl6J, .after = LP_J) %>%
+  mutate(across(A_J:C57Bl6J, ~ ifelse(identical(.x, Alt), 1, 0))) 
+
+hdid1_mouse_matrix$Mouse_sum <- rowSums(hdid1_mouse_matrix[,16:23])
+hdid1_mouse_matrix[,16:23] <- hdid1_mouse_matrix[,16:23] / hdid1_mouse_matrix$Mouse_sum
+
+hdid1_mouse_matrix$HDID <- ifelse(hdid1_mouse_matrix$Mouse_sum == 0, 1, 0)
+colSums(hdid1_mouse_matrix[,c(16:23,25)], na.rm = TRUE) / sum(colSums(hdid1_mouse_matrix[,c(16:23,25)], na.rm = TRUE)) * 100
+
+(colSums(hdid1_mouse_matrix[,c(16:23,25)]* length(hdid1_mouse_matrix$Alt), na.rm = TRUE)) / sum(colSums(hdid1_mouse_matrix[,c(16:23,25)], na.rm = TRUE)) * 100
+write.csv(hdid1_mouse_matrix, "../output/hdid1_indel_mouse_matrix_freq.csv")
+
+
+hdid2_mouse_matrix <- gwas$HDID2_indel %>%
+  filter(consensus) %>%
+  select(Chr, Start, End, Ref, Alt, Func.refGene, Gene.refGene,ExonicFunc.refGene,Otherinfo11,
+         HET, HOM, NC, WT) %>%
+  full_join(reference_indels) %>%
+  rowwise() %>%
+  mutate(Alt = ifelse(is.na(Alt), C57Bl6J, Alt)) %>%
+    dplyr::relocate(C57Bl6J, .after = LP_J) %>%
+  mutate(across(A_J:C57Bl6J, ~ ifelse(identical(.x, Alt), 1, 0))) 
+
+hdid2_mouse_matrix$Mouse_sum <- rowSums(hdid2_mouse_matrix[,16:23])
+hdid2_mouse_matrix[,16:23] <- hdid2_mouse_matrix[,16:23] / hdid2_mouse_matrix$Mouse_sum
+
+hdid2_mouse_matrix$HDID <- ifelse(hdid2_mouse_matrix$Mouse_sum == 0, 1, 0)
+colSums(hdid2_mouse_matrix[,c(16:23,25)], na.rm = TRUE) / sum(colSums(hdid2_mouse_matrix[,c(16:23,25)], na.rm = TRUE)) * 100
+
+write.csv(hdid2_mouse_matrix, "../output/hdid2_indel_mouse_matrix_freq.csv")
+
+```
+
+```{r, fig.width =3, fig.height = 4}
+hdid1_mouse_matrix <- fread("../output/hdid1_indel_mouse_matrix_freq.csv", nThread = 10, select = 2:26)
+hdid2_mouse_matrix <- fread("../output/hdid2_indel_mouse_matrix_freq.csv", nThread = 10, select = 2:26)
+
+gg1 <- cbind.data.frame(as.data.frame(colSums(hdid1_mouse_matrix[,c(16:23,25)], na.rm = TRUE) / sum(colSums(hdid1_mouse_matrix[,c(16:23,25)], na.rm = TRUE)) * 100),
+                 as.data.frame(colSums(hdid2_mouse_matrix[,c(16:23,25)], na.rm = TRUE) / sum(colSums(hdid2_mouse_matrix[,c(16:23,25)], na.rm = TRUE)) * 100) ) %>%
+  dplyr::rename(HDID1 = 1, HDID2 = 2) %>%
+  rownames_to_column("strain") %>%
+  pivot_longer(cols = -strain) %>%
+  mutate(strain = ifelse(strain != 'HDID', strain, "De Novo HDID")) %>%
+  mutate(color = ifelse(strain != 'De Novo HDID', "black", "white")) %>%
+  mutate(strain = factor(strain, c("A_J", "AKR", "BALB_cJ", "C3H_HeJ", "C57Bl6J",
+                                   "CBA_J", "DBA_2J", "LP_J", "De Novo HDID"))) %>%
+  ggplot(aes(x=name, y=value, fill = strain, label = paste0(round(value, 1), "%"))) +
+  geom_bar(stat = "identity", width = 0.7) +
+  theme_classic() + #scale_fill_brewer(type = "qual") +
+  scale_fill_manual(values = c("#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7", "#999999", "black")) +
+  #scale_y_continuous(labels = scales::percent) +
+  ylab("Percent of Indels Corresponding to Strain (%)") +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1)) +
+  theme(axis.title.x = element_blank()) +
+  geom_text(size = 2.5, position = position_stack(vjust = 0.5), aes(color = color)) +
+  scale_color_manual(values = c("black", "white"), guide = 'none')
+
+```
+
+### Indels Figure 2B - Indel concordance between HDID 1 and 2
+
+```{r}
+# hdid1_mouse_matrix <- fread("../output/hdid1_indel_mouse_matrix_freq.csv", nThread = 10, select = 2:26)
+# hdid2_mouse_matrix <- fread("../output/hdid2_indel_mouse_matrix_freq.csv", nThread = 10, select = 2:26)
+
+test <- hdid1_mouse_matrix %>%
+  filter(!is.na(HOM)) %>%
+  distinct(Chr, Start, End, Ref, Alt) %>%
+  mutate(HDID1 = "HDID1") %>%
+  full_join(hdid2_mouse_matrix %>%
+  filter(!is.na(HOM)) %>%
+  distinct(Chr, Start, End, Ref, Alt) %>%
+  mutate(HDID2 = "HDID2")) %>%
+  mutate(HDID2 = ifelse(is.na(HDID2), "Not HDID2", HDID2)) %>%
+  mutate(HDID1 = ifelse(is.na(HDID1), "Not HDID1", HDID1)) %>%
+  mutate(id = paste0(Chr, Start, End, Ref, Alt))
+
+table(test$HDID1, test$HDID2)
+library(grDevices)
+library(VennDiagram)
+library(RColorBrewer)
+myCol <- brewer.pal(3, "Pastel2")
+
+tmp <- venn.diagram(
+  x = list(test$id[test$HDID1 == "HDID1"], test$id[test$HDID2 == "HDID2"]),
+  category.names = c("HDID1" , "HDID2"),
+  filename = NULL,
+  output=FALSE,height = 200, width = 200,
+   # Circles
+        lwd = 2,
+         col=c("#B3E2CD", '#FDCDAC'),
+          fill = c(alpha("#B3E2CD",0.3), alpha('#FDCDAC',0.3)),
+  cat.default.pos = "outer"
+)
+
+pdf(file = "../output/Figure2B_part1.pdf")
+grid.draw(tmp)
+dev.off()
+```
+
+## SNP Analyses
+
+### SNP Figure 2A - % Mouse Strains
+
+```{r}
+#| eval: false
+hdid1_mouse_matrix <- gwas$HDID1_snp %>%
+  filter(consensus) %>%
+  select(Chr, Start, End, Ref, Alt, Func.refGene, Gene.refGene,ExonicFunc.refGene,Otherinfo11,
+         HET, HOM, NC, WT) %>%
+  full_join(reference_snp) %>%
+  rowwise() %>%
+  mutate(Alt = ifelse(is.na(Alt), C57Bl6J, Alt)) %>%
+    dplyr::relocate(C57Bl6J, .after = LP_J) %>%
+  mutate(across(A_J:C57Bl6J, ~ ifelse(identical(.x, Alt), 1, 0))) 
+
+hdid1_mouse_matrix$Mouse_sum <- rowSums(hdid1_mouse_matrix[,16:23])
+hdid1_mouse_matrix[,16:23] <- hdid1_mouse_matrix[,16:23] / hdid1_mouse_matrix$Mouse_sum
+
+hdid1_mouse_matrix$HDID <- ifelse(hdid1_mouse_matrix$Mouse_sum == 0, 1, 0)
+colSums(hdid1_mouse_matrix[,c(16:23,25)], na.rm = TRUE) / sum(colSums(hdid1_mouse_matrix[,c(16:23,25)], na.rm = TRUE)) * 100
+
+(colSums(hdid1_mouse_matrix[,c(16:23,25)]* length(hdid1_mouse_matrix$Alt), na.rm = TRUE)) / sum(colSums(hdid1_mouse_matrix[,c(16:23,25)], na.rm = TRUE)) * 100
+write.csv(hdid1_mouse_matrix, "../output/hdid1_snp_mouse_matrix_freq.csv")
+
+
+hdid2_mouse_matrix <- gwas$HDID2_snp %>%
+  filter(consensus) %>%
+  select(Chr, Start, End, Ref, Alt, Func.refGene, Gene.refGene,ExonicFunc.refGene,Otherinfo11,
+         HET, HOM, NC, WT) %>%
+  full_join(reference_snp) %>%
+  rowwise() %>%
+  mutate(Alt = ifelse(is.na(Alt), C57Bl6J, Alt)) %>%
+    dplyr::relocate(C57Bl6J, .after = LP_J) %>%
+  mutate(across(A_J:C57Bl6J, ~ ifelse(identical(.x, Alt), 1, 0))) 
+
+hdid2_mouse_matrix$Mouse_sum <- rowSums(hdid2_mouse_matrix[,16:23])
+hdid2_mouse_matrix[,16:23] <- hdid2_mouse_matrix[,16:23] / hdid2_mouse_matrix$Mouse_sum
+
+hdid2_mouse_matrix$HDID <- ifelse(hdid2_mouse_matrix$Mouse_sum == 0, 1, 0)
+colSums(hdid2_mouse_matrix[,c(16:23,25)], na.rm = TRUE) / sum(colSums(hdid2_mouse_matrix[,c(16:23,25)], na.rm = TRUE)) * 100
+
+write.csv(hdid2_mouse_matrix, "../output/hdid2_snp_mouse_matrix_freq.csv")
+
+```
+
+```{r, fig.width =3, fig.height = 4}
+
+hdid1_mouse_matrix <- fread("../output/hdid1_snp_mouse_matrix_freq.csv", nThread = 10,select = 2:26)
+hdid2_mouse_matrix <- fread("../output/hdid2_snp_mouse_matrix_freq.csv", nThread = 10,select = 2:26)
+
+gg2 <- cbind.data.frame(as.data.frame(colSums(hdid1_mouse_matrix[,c(16:23,25)], na.rm = TRUE) / sum(colSums(hdid1_mouse_matrix[,c(16:23,25)], na.rm = TRUE)) * 100),
+                 as.data.frame(colSums(hdid2_mouse_matrix[,c(16:23,25)], na.rm = TRUE) / sum(colSums(hdid2_mouse_matrix[,c(16:23,25)], na.rm = TRUE)) * 100) ) %>%
+  dplyr::rename(HDID1 = 1, HDID2 = 2) %>%
+  rownames_to_column("strain") %>%
+  pivot_longer(cols = -strain) %>%
+  mutate(strain = ifelse(strain != 'HDID', strain, "De Novo HDID")) %>%
+  mutate(color = ifelse(strain != 'De Novo HDID', "black", "white")) %>%
+  mutate(strain = factor(strain, c("A_J", "AKR", "BALB_cJ", "C3H_HeJ", "C57Bl6J",
+                                   "CBA_J", "DBA_2J", "LP_J", "De Novo HDID"))) %>%
+  ggplot(aes(x=name, y=value, fill = strain, label = paste0(round(value, 1), "%"))) +
+  geom_bar(stat = "identity", width = 0.7) +
+  theme_classic() + #scale_fill_brewer(type = "qual") +
+  scale_fill_manual(values = c("#E69F00", "#56B4E9", "#009E73", "#F0E442", "#0072B2", "#D55E00", "#CC79A7", "#999999", "black")) +
+  #scale_y_continuous(labels = scales::percent) +
+  ylab("Percent of SNPs Corresponding to Strain (%)") +
+  theme(axis.text.x = element_text(angle = 45, vjust = 1, hjust=1)) +
+  theme(axis.title.x = element_blank()) +
+  geom_text(size = 2.5, position = position_stack(vjust = 0.5), aes(color = color)) +
+  scale_color_manual(values = c("black", "white"), guide = 'none')
+```
+
+### Combining the two halfs of Figure 2A for SNP and Indels
+
+```{r, fig.height = 4, fig.width = 5}
+library(ggpubr)
+
+ggarrange(gg1, gg2, align = "hv", nrow = 1, ncol = 2, common.legend = TRUE, legend = "right")
+ggsave("../output/Figure2A.pdf", width = 5, height = 4)
+
+```
+
+### SNP Figure 2B - SNP concordance between HDID 1 and 2
+
+```{r}
+ hdid1_snp_matrix <- read.csv("../output/hdid1_snp_mouse_matrix_freq.csv")
+ hdid2_snp_matrix <- read.csv("../output/hdid2_snp_mouse_matrix_freq.csv")
+
+test <- hdid1_snp_matrix %>%
+  filter(!is.na(HOM)) %>%
+  distinct(Chr, Start, End, Ref, Alt) %>%
+  mutate(HDID1 = "HDID1") %>%
+  full_join(hdid2_snp_matrix %>%
+  filter(!is.na(HOM)) %>%
+  distinct(Chr, Start, End, Ref, Alt) %>%
+  mutate(HDID2 = "HDID2")) %>%
+  mutate(HDID2 = ifelse(is.na(HDID2), "Not HDID2", HDID2)) %>%
+  mutate(HDID1 = ifelse(is.na(HDID1), "Not HDID1", HDID1)) %>%
+  mutate(id = paste0(Chr, Start, End, Ref, Alt))
+
+table(test$HDID1, test$HDID2)
+
+library(VennDiagram)
+library(RColorBrewer)
+library(ggvenn)
+library(grDevices)
+myCol <- brewer.pal(3, "Pastel2")
+
+tmp <- venn.diagram(
+  x = list(test$id[test$HDID1 == "HDID1"], test$id[test$HDID2 == "HDID2"]),
+  category.names = c("HDID1" , "HDID2"),
+  filename = NULL,
+  output=FALSE,height = 200, width = 200,
+   # Circles
+        lwd = 2,
+         col=c("#B3E2CD", '#FDCDAC'),
+          fill = c(alpha("#B3E2CD",0.3), alpha('#FDCDAC',0.3)),
+  cat.default.pos = "outer"
+)
+
+pdf(file = "../output/Figure2B_part2.pdf")
+grid.draw(tmp)
+dev.off()
+```
+
+## Export Top Mutations of Interest for Metascape etc
+
+```{r}
+#| eval: false
+hdid1_mouse_matrix <- fread("../output/hdid1_indel_mouse_matrix_freq.csv", nThread = 10)
+hdid2_mouse_matrix <- fread("../output/hdid2_indel_mouse_matrix_freq.csv", nThread = 10)
+
+indels <- plyr::rbind.fill(hdid1_mouse_matrix %>% filter(ExonicFunc.refGene %in% c("frameshift substitution", "nonframeshift substitution", "startloss", "stopgain")) %>%
+                             mutate(mouse = "HDID1"),
+                 hdid2_mouse_matrix %>% filter(ExonicFunc.refGene %in% c("frameshift substitution", "nonframeshift substitution", "startloss", "stopgain"))%>%
+                             mutate(mouse = "HDID2"))
+
+hdid1_mouse_matrix <- fread("../output/hdid1_snp_mouse_matrix_freq.csv", nThread = 10)
+hdid2_mouse_matrix <- fread("../output/hdid2_snp_mouse_matrix_freq.csv", nThread = 10)
+
+snp <- plyr::rbind.fill(hdid1_mouse_matrix %>% filter(ExonicFunc.refGene %in% c("frameshift substitution", "nonframeshift substitution", "startloss", "stopgain"))%>%
+                             mutate(mouse = "HDID1"),
+                 hdid2_mouse_matrix %>% filter(ExonicFunc.refGene %in% c("frameshift substitution", "nonframeshift substitution", "startloss", "stopgain"))%>%
+                             mutate(mouse = "HDID2"))
+
+all_tops <- plyr::rbind.fill(indels, snp)
+
+cat(paste(unique(all_tops$Gene.refGene[duplicated(all_tops$Gene.refGene)]), collapse = "\n"))
+cat(paste(unique(all_tops$Gene.refGene[all_tops$mouse == "HDID1"]), collapse = "\n"))
+cat(paste(unique(all_tops$Gene.refGene[all_tops$mouse == "HDID2"]), collapse = "\n"))
+fwrite(all_tops, "../output/HDID_top_hits.csv.gz", nThread = 16)
+```
+
+```{r}
+#| eval: false
+hdid1_mouse_matrix <- fread("../output/hdid1_indel_mouse_matrix_freq.csv", nThread = 10)
+hdid2_mouse_matrix <- fread("../output/hdid2_indel_mouse_matrix_freq.csv", nThread = 10)
+indels <- plyr::rbind.fill(hdid1_mouse_matrix %>%
+                             mutate(mouse = "HDID1"),
+                 hdid2_mouse_matrix %>%
+                             mutate(mouse = "HDID2"))
+
+hdid1_mouse_matrix <- fread("../output/hdid1_snp_mouse_matrix_freq.csv", nThread = 10)
+hdid2_mouse_matrix <- fread("../output/hdid2_snp_mouse_matrix_freq.csv", nThread = 10)
+snp <- plyr::rbind.fill(hdid1_mouse_matrix%>%
+                             mutate(mouse = "HDID1"),
+                 hdid2_mouse_matrix%>%
+                             mutate(mouse = "HDID2"))
+
+top_interest_targets <- snp %>%
+  filter(grepl("Pde|Gabr|Opr|Tlr", Gene.refGene))
+fwrite(snp %>% filter(!is.na(HOM)), "../output/HDID_snp.csv.gz", nThread = 16)
+
+fwrite(indels %>% filter(!is.na(HOM)), "../output/HDID_indels.csv.gz", nThread = 16)
+```
+
+## Session Info
+
+```{r}
+sessionInfo()
+```

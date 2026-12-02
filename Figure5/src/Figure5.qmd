@@ -1,0 +1,354 @@
+---
+title: "Figure 5 - Sickness Behavior"
+format: html
+editor: visual
+---
+
+## Figure 5 - Behavior
+
+```{r}
+library(tidyverse)
+library(ggpubr)
+library(ggh4x)
+library(rstatix)
+data <- read_csv("../../data/HDID_Behavior_2024_10_07.csv")
+```
+
+## Supplemental Figure - Weights
+
+```{r, fig.width = 8,fig.height = 5}
+strain_colors = c("C57" = "#01afbb", "HS/Npt" = "#F27927",
+                  "HDID1" = "#F93E6F","HDID2" =  "#AE3DEA") #"#D62D4A"
+
+comps_gg1 <- list(c("Base", "D1"),
+                  c("Base", "D2"))
+## Weight
+gg3 <- data %>%
+  pivot_longer(cols = -c(Strain, Sex, `Mouse ID`)) %>%
+  filter(grepl("body weight", name)) %>%
+  mutate(group = gsub(" .*", "", name)) %>%
+  mutate(group = gsub("CFA$", "CFA\nDay 1", group)) %>%
+  mutate(group = gsub("CFA2$", "CFA\nDay 2", group)) %>%
+  mutate(group = gsub("CFA3$", "CFA\nDay 3", group)) %>%
+  mutate(group = gsub("CFA\n", "", gsub(".*CFA4", "Day 4", gsub(".* Day", "Day", group)))) %>%
+  mutate(group = gsub("CFA\n", "", gsub(".*CFA7", "Day 7", gsub(".* Day", "Day", group)))) %>%
+  mutate(group = gsub("ay ", "", group)) %>%
+  mutate(TG = paste0(Strain, " ", group)) %>%
+  mutate(group = factor(group)) %>%
+  mutate(Strain = factor(Strain, c("C57", "HS/Npt", "HDID1", "HDID2"))) %>%
+  ggplot(aes(x=group, y= value, color = Strain)) +
+  geom_boxplot(width = 0.4, outlier.shape = NA) + 
+  geom_line(aes(group = `Mouse ID`), color = "lightgray", alpha = 0.3) +
+  geom_point(size = 0.7) +
+  theme_classic() +
+  ylab("Weight (g)") +
+  xlab("Timepoint") +
+  scale_color_manual(values = strain_colors) +
+  facet_grid(Sex~Strain,space = "free") +
+  theme(axis.text = element_text(color = "black"),
+        axis.tick = element_line(color = "black"))
+gg3
+
+```
+
+## Figure 5A
+
+```{r}
+library(rstatix)
+of_test <- read_csv("../../data/HDID_open_field_testing_data.csv")
+
+comps <- list(c("C57 Base", "C57 D1"),
+              c("HS/Npt Base", "HS/Npt D1"),
+              c("HDID2 Base", "HDID2 D1"),
+              c("HDID1 Base", "HDID1 D1"))
+
+comps <- list(c("C57.Base", "C57.D1"),
+              c("HS/Npt.Base", "HS/Npt.D1"),
+              c("HDID2.Base", "HDID2.D1"),
+              c("HDID1.Base", "HDID1.D1"))
+
+comp_df <- of_test %>%
+  mutate(Strain = gsub("Hs/Npt", "HS/Npt", Strain)) %>%
+  mutate(Condition = ifelse(Condition == "Baseline", "Base", "D1")) %>%
+  select(-Protocol) %>%
+  dplyr::rename("Mouse ID" = "Subject",
+                "group" = "Condition") %>%
+  filter(!`Mouse ID` %in% c("HSF7", "WTM6")) %>%
+  pivot_longer(cols = -c(Strain, `Mouse ID`, Chamber, group)) %>%
+  filter(grepl("Ambulatory Distance", name)) %>%
+  mutate(TG = paste0(Strain, " ", group)) %>%
+  mutate(TG =gsub("CFA", "CFA\nDay 1", TG)) %>%
+  arrange(`Mouse ID`, TG) %>%
+  mutate(Strain = factor(Strain, c("C57", "HS/Npt", "HDID1", "HDID2"))) %>%
+  mutate(ttt = interaction(group, Strain)) 
+
+comp_df_final <- comp_df %>% group_by(Strain) %>%
+  wilcox_test(value ~ group, paired = T) %>%
+  add_significance() %>%
+  add_y_position() %>% select(-groups)
+write.csv(comp_df_final, "ambulatory_distance.csv")
+
+
+gga <- of_test %>%
+  mutate(Strain = gsub("Hs/Npt", "HS/Npt", Strain)) %>%
+  mutate(Condition = ifelse(Condition == "Baseline", "Base", "D1")) %>%
+  select(-Protocol) %>%
+  dplyr::rename("Mouse ID" = "Subject",
+                "group" = "Condition") %>%
+  filter(!`Mouse ID` %in% c("HSF7", "WTM6")) %>%
+  pivot_longer(cols = -c(Strain, `Mouse ID`, Chamber, group)) %>%
+  filter(grepl("Ambulatory Distance", name)) %>%
+  mutate(TG = paste0(Strain, " ", group)) %>%
+  mutate(TG =gsub("CFA", "CFA\nDay 1", TG)) %>%
+  arrange(`Mouse ID`, TG) %>%
+  mutate(Strain = factor(Strain, c("C57", "HS/Npt", "HDID1", "HDID2"))) %>%
+  ungroup() %>%
+  ggplot(aes(x=interaction(group, Strain), y= value, color = Strain)) +
+  geom_boxplot(width = 0.4, outlier.shape = NA) + 
+  geom_line(aes(group = `Mouse ID`), color = "lightgray", alpha = 0.3) +
+  geom_point(size = 1) +
+  theme_classic() +
+  ylab("Ambulatory Distance\n(over 30 minutes)") +
+  xlab("Strain and Treatment") +
+  scale_color_manual(values = strain_colors) +
+  #ggpubr::stat_compare_means(method = "wilcox.test", paired = T, comparisons = comps,label.y = 9000,label = "p.signif")+
+  stat_pvalue_manual(comp_df_final %>% mutate(group1 = paste0(group1, ".", Strain),
+                                              group2 = paste0(group2, ".", Strain)) %>%
+                       mutate(y.position = 9000),
+                     label = "p.signif", size = 3.7, tip.length = 0.03, bracket.shorten = 0.08) +
+  guides(x = "axis_nested") +
+  theme(axis.text = element_text(color = "black"),
+        axis.tick = element_line(color = "black"))
+gga
+```
+
+```{r}
+
+pd <- position_jitter(width = 0.2, height = 0, seed = 123)
+gga <- of_test %>%
+  mutate(Strain = gsub("Hs/Npt", "HS/Npt", Strain)) %>%
+  mutate(Condition = ifelse(Condition == "Baseline", "Base", "D1")) %>%
+  select(-Protocol) %>%
+  dplyr::rename("Mouse ID" = "Subject",
+                "group" = "Condition") %>%
+  filter(!`Mouse ID` %in% c("HSF7", "WTM6")) %>%
+  pivot_longer(cols = -c(Strain, `Mouse ID`, Chamber, group)) %>%
+  filter(grepl("Ambulatory Distance", name)) %>%
+  mutate(TG = paste0(Strain, " ", group)) %>%
+  mutate(TG =gsub("CFA", "CFA\nDay 1", TG)) %>%
+  arrange(`Mouse ID`, TG) %>%
+  mutate(Strain = factor(Strain, c("C57", "HS/Npt", "HDID1", "HDID2"))) %>%
+  ungroup() %>%
+  ggplot(aes(x=interaction(group, Strain), y= value, color = Strain)) +
+  geom_boxplot(width = 0.4, outlier.shape = NA) + 
+  geom_line(aes(group = `Mouse ID`), color = "lightgray", alpha = 0.3, position = pd) +
+  geom_point(size = 1, position = pd) +
+  theme_classic() +
+  ylab("Ambulatory Distance\n(over 30 minutes)") +
+  xlab("Strain and Treatment") +
+  scale_color_manual(values = strain_colors) +
+  #ggpubr::stat_compare_means(method = "wilcox.test", paired = T, comparisons = comps,label.y = 9000,label = "p.signif")+
+  stat_pvalue_manual(comp_df_final %>% mutate(group1 = paste0(group1, ".", Strain),
+                                              group2 = paste0(group2, ".", Strain)) %>%
+                       mutate(y.position = 9000),
+                     label = "p.signif", size = 3.7, tip.length = 0.03, bracket.shorten = 0.08) +
+  guides(x = "axis_nested") +
+  theme(axis.text = element_text(color = "black"),
+        axis.tick = element_line(color = "black"))
+gga
+
+```
+
+## Figure 5B
+
+```{r}
+order <- c("C57 Base", "C57 CFA\nDay 1", "C57 CFA\nDay 2",
+           "HS/Npt Base", "HS/Npt CFA\nDay 1", "HS/Npt CFA\nDay 2",
+           "HDID1 Base", "HDID1 CFA\nDay 1", "HDID1 CFA\nDay 2", "HDID1 CFA\nDay 3",
+           "HDID2 Base","HDID2 CFA\nDay 1", "HDID2 CFA\nDay 2", "HDID2 CFA\nDay 3",
+           "HDID2 CFA\nDay 4", "HDID2 CFA\nDay 7")
+
+model_df <- data %>%
+  pivot_longer(cols = -c(Strain, Sex, `Mouse ID`)) %>%
+  filter(grepl("nest diff", name)) %>%
+  mutate(group = gsub(" .*", "", name)) %>%
+  mutate(group = gsub("CFA$", "CFA\nDay 1", group)) %>%
+  mutate(group = gsub("CFA2$", "CFA\nDay 2", group)) %>%
+  mutate(group = gsub("CFA3$", "CFA\nDay 3", group)) %>%
+  mutate(group = gsub("CFA4$", "CFA\nDay 4", group)) %>%
+  mutate(group = gsub("CFA7$", "CFA\nDay 7", group)) %>%
+  filter(!(grepl("Day 3", group) & Strain == "C57")) %>%
+  filter(!(grepl("Day 4|Day 7", group) & Strain == "HDID1")) %>%
+  filter(!is.na(value)) %>%
+  mutate(Strain = factor(Strain, c("C57", "HS/Npt", "HDID1", "HDID2"))) %>%
+  mutate(TG = paste0(Strain, " ", group)) %>%
+  mutate(TG = factor(TG, order)) %>%
+  mutate(group = gsub("ay ", "", group)) %>%
+  mutate(group = gsub("CFA\n", "", group)) 
+
+comp_df_final <- model_df %>% group_by(Strain) %>%
+  wilcox_test(value ~ group, paired = T, #comparisons = comps,
+              p.adjust.method = "fdr") %>%
+  filter(!grepl("D", group1)) %>%
+  adjust_pvalue(p.col = "p", "fdr") %>%
+  add_significance("fdr") %>%
+  add_y_position() %>% select(-groups)
+write.csv(comp_df_final, "nestlet_weight_difference.csv")
+
+## Nesting
+ggb <- model_df%>%
+  ggplot(aes(x=interaction(group, Strain), y= value, color = Strain)) +
+  geom_boxplot(width = 0.4, outlier.shape = NA) + 
+  geom_line(aes(group = `Mouse ID`), color = "lightgray", alpha = 0.3) +
+  geom_point(size = 1) +
+  theme_classic() +
+  ylab("Nestlet Weight Difference") +
+  xlab("Timepoint") +
+  scale_color_manual(values = strain_colors) +
+  stat_pvalue_manual(comp_df_final %>% mutate(group1 = paste0(group1, ".", Strain),
+                                              group2 = paste0(group2, ".", Strain)),
+                     label = "p.adj.signif", size = 3.7, tip.length = 0.03, bracket.shorten = 0.08) +
+  guides(x = "axis_nested") +
+  theme(axis.text = element_text(color = "black"),
+        axis.tick = element_line(color = "black"))
+
+ggb
+```
+
+```{r}
+pd <- position_jitter(width = 0.2, height = 0, seed = 123)
+## Nesting
+ggb <- model_df%>%
+  arrange(`Mouse ID`,group, Strain,  value) %>%
+  ggplot(aes(x=interaction(group, Strain), y= value, color = Strain)) +
+  geom_boxplot(width = 0.4, outlier.shape = NA) + 
+  geom_line(aes(group = `Mouse ID`), color = "lightgray", alpha = 0.3, position = pd) +
+  geom_point(size = 1, position = pd) +
+  theme_classic() +
+  ylab("Nestlet Weight Difference") +
+  xlab("Timepoint") +
+  scale_color_manual(values = strain_colors) +
+  stat_pvalue_manual(comp_df_final %>% mutate(group1 = paste0(group1, ".", Strain),
+                                              group2 = paste0(group2, ".", Strain)),
+                     label = "p.adj.signif", size = 3.7, tip.length = 0.03, bracket.shorten = 0.08) +
+  guides(x = "axis_nested") +
+  theme(axis.text = element_text(color = "black"),
+        axis.tick = element_line(color = "black"))
+
+ggb
+
+```
+
+## Figure 5C
+
+```{r}
+
+### Cumulative Linked Modeling of Nest Scores
+library(ordinal)
+model_df <- data %>%
+  pivot_longer(cols = -c(Strain, Sex, `Mouse ID`)) %>%
+  filter(grepl("nest score", name)) %>%
+  mutate(group = gsub(" .*", "", name)) %>%
+  mutate(group = gsub("CFA$", "CFA\nDay 1", group)) %>%
+  mutate(group = gsub("CFA2$", "CFA\nDay 2", group)) %>%
+  mutate(group = gsub("CFA3$", "CFA\nDay 3", group)) %>%
+  mutate(group = gsub("CFA4$", "CFA\nDay 4", group)) %>%
+  mutate(group = gsub("CFA7$", "CFA\nDay 7", group)) %>%
+  filter(!(grepl("Day 4|Day 7", group) & Strain == "HDID1")) %>%
+  mutate(TG = paste0(Strain, " ", group)) %>%
+  mutate(day = gsub("Base", "0", gsub(".* ", "", gsub("CFA3", "3", group)))) %>%
+  filter(!is.na(value)) %>%
+  mutate(value = ordered(value)) %>%
+  dplyr::rename("mouse_id" = "Mouse ID") 
+
+fit <- clmm(data = model_df %>% filter(Strain == "HDID2"),formula = value ~ day + (1|mouse_id))
+summary(fit)
+
+tmp1 <- data.frame(.y. = rep("perc", 5), group1 = rep("Base", 5),
+                  group2 = c("Day 1", "Day 2", "Day 3", "Day 4", "Day 7"),
+                  p = summary(fit)[["coefficients"]][-1:-4,4]) %>%
+  rstatix::add_significance(p.col = "p") %>%
+  mutate(y.position = c(1.1, 1.2, 1.3, 1.4, 1.5),
+         Strain = "HDID2")
+
+fit <- clmm(data = model_df %>% filter(Strain == "HS/Npt"), value ~ day + (1|mouse_id))
+summary(fit)
+
+tmp2 <- data.frame(.y. = rep("perc", 2), group1 = rep("Base", 2),
+                  group2 = c("Day 1", "Day 2"),
+                  p = summary(fit)[["coefficients"]][-1:-4,4]) %>%
+  rstatix::add_significance(p.col = "p") %>%
+  mutate(y.position = c(1.1, 1.2),
+         Strain = "HS/Npt")
+
+fit <- clmm(data = model_df %>% filter(Strain == "C57") %>%
+              filter(day %in% c("0", '1', "2")), value ~ day + (1|mouse_id))
+summary(fit)
+
+tmp3 <- data.frame(.y. = rep("perc", 2), group1 = rep("Base", 2),
+                  group2 = c("Day 1", "Day 2"),
+                  p = summary(fit)[["coefficients"]][-1:-4,4]) %>%
+  rstatix::add_significance(p.col = "p") %>%
+  mutate(y.position = c(1.1, 1.2),
+         Strain = "C57")
+
+fit <- clmm(data = model_df %>% filter(Strain == "HDID1"), value ~ day + (1|mouse_id))
+summary(fit)
+
+tmp4 <- data.frame(.y. = rep("perc", 3), group1 = rep("Base", 3),
+                   group2 = c("Day 1", "Day 2", "Day 3"),
+                   p = summary(fit)[["coefficients"]][-1:-4,4]) %>%
+  rstatix::add_significance(p.col = "p") %>%
+  mutate(y.position = c(1.1, 1.2, 1.3),
+         Strain = "HDID1")
+
+tmp <- rbind(tmp1, tmp2, tmp3, tmp4)
+write.csv(tmp, "../output/cumulative_linked_modeling_nest_scores.csv")
+ggc <- data %>%
+  pivot_longer(cols = -c(Strain, Sex, `Mouse ID`)) %>%
+  filter(grepl("nest score", name)) %>%
+  mutate(group = gsub(" .*", "", name)) %>%
+  mutate(group = gsub("CFA$", "CFA\nDay 1", group)) %>%
+  mutate(group = gsub("CFA2$", "CFA\nDay 2", group)) %>%
+  mutate(group = gsub("CFA3$", "CFA\nDay 3", group)) %>%
+  mutate(group = gsub("CFA4$", "CFA\nDay 4", group)) %>%
+  mutate(group = gsub("CFA7$", "CFA\nDay 7", group)) %>%
+  mutate(group = gsub("CFA\n", "", group)) %>%
+  mutate(group = gsub("ay ", "", group)) %>%
+  group_by(Strain, group, value) %>%
+  dplyr::summarize(count = n()) %>%
+  filter(!is.na(value)) %>%
+  mutate(perc = count / sum(count)) %>%
+  mutate(value = factor(value, 1:5)) %>%
+  as.data.frame() %>%
+  mutate(Strain = factor(Strain, levels = c("C57", "HS/Npt", "HDID1", "HDID2"))) %>%
+  ggplot(aes(x=group,  y= perc)) +
+  geom_bar(aes(fill = value),stat = "identity", position = "stack") +
+  theme_classic() +
+  xlab("Strain and Condition") +
+  scale_fill_manual(values = c("#caf0f8", "#90e0ef", "#00b4d8", "#0077b6", "#03045e"), name = "Nest Score") +
+  facet_grid(~Strain, scales = "free",space = "free") +
+  ylab("Percent of Nests") +
+  stat_pvalue_manual(tmp %>% mutate(Strain = factor(Strain, levels = c("C57", "HS/Npt", "HDID1", "HDID2"))) %>% mutate(group2 = gsub("ay ", "", group2)), label = "p.signif", tip.length = 0.01) +
+  scale_y_continuous(labels = scales::percent) +
+  theme(axis.text = element_text(color = "black"),
+        axis.ticks = element_line(color = "black"))
+
+ggc
+
+```
+
+## Figure assembly
+
+```{r, fig.height = 12, fig.width = 6}
+
+ggarrange(ggarrange(gga, ggplot(), nrow =1, widths = c(1, 0.4)), ggb, ggc, nrow = 3, ncol = 1)
+ggsave("../output/Figure5.pdf", width = 8, height = 10)
+
+```
+
+## Session Info
+
+```{r}
+sessionInfo()
+```
